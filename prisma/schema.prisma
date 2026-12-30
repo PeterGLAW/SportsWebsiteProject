@@ -1,0 +1,324 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+//////////////////////
+// Enums
+//////////////////////
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  BANNED
+}
+
+enum ThreadType {
+  GENERAL
+  TEAM
+  MATCH
+  ANNOUNCEMENT
+}
+
+enum Sentiment {
+  POSITIVE
+  NEGATIVE
+  NEUTRAL
+}
+
+enum ReportReason {
+  TOXICITY
+  INAPPROPRIATE
+  SPAM
+  COPYRIGHT
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  APPROVED
+  DISMISSED
+}
+
+enum UnbanRequestStatus {
+  PENDING
+  APPROVED
+  DISMISSED
+}
+
+enum StageType {
+  FINAL
+  THIRD_PLACE
+  SEMI_FINALS
+  QUARTER_FINALS
+  LAST_16
+  LAST_32
+  LAST_64
+  ROUND_4
+  ROUND_3
+  ROUND_2
+  ROUND_1
+  GROUP_STAGE
+  PRELIMINARY_ROUND
+  QUALIFICATION
+  QUALIFICATION_ROUND_1
+  QUALIFICATION_ROUND_2
+  QUALIFICATION_ROUND_3
+  PLAYOFF_ROUND_1
+  PLAYOFF_ROUND_2
+  PLAYOFFS
+  REGULAR_SEASON
+  CLAUSURA
+  APERTURA
+  CHAMPIONSHIP_ROUND
+  RELEGATION_ROUND
+}
+
+enum ToxicityScore {
+  T1
+  T2
+  T3
+  T4
+  T5
+}
+
+//////////////////////
+// Models
+//////////////////////
+
+model User {
+  id           Int        @id @default(autoincrement())
+  email        String     @unique
+  passwordHash String
+  username     String     @unique
+  avatarUrl    String?
+  role         UserRole   @default(USER)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  favoriteTeamId Int?
+  favoriteTeam   Team? @relation("UserFavoriteTeam", fields: [favoriteTeamId], references: [id])
+
+  threads     Thread[]  @relation("AuthorThreads")
+  posts       Post[]    @relation("AuthorPosts")
+  reportsMade Report[]  @relation("Reporter")
+  verdicts    Verdict[] @relation("TargetedUser")
+  polls       Poll[]
+
+  followers    UserFollow[]   @relation("following")
+  following    UserFollow[]   @relation("follower")
+  PollVote     PollVote[]
+  unbanRequests UnbanRequest[]
+}
+
+model UserFollow {
+  followerId  Int
+  followingId Int
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("follower", fields: [followerId], references: [id])
+  following User @relation("following", fields: [followingId], references: [id])
+
+  @@id([followerId, followingId])
+}
+
+model Thread {
+  id        Int        @id @default(autoincrement())
+  title     String
+  authorId  Int
+  author    User       @relation("AuthorThreads", fields: [authorId], references: [id])
+  type      ThreadType @default(GENERAL)
+  sentiment Sentiment?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  closeAt   DateTime
+
+  tags Tag[] @relation("ThreadTags")
+
+  posts Post[] @relation("ThreadPosts")
+  polls Poll[]
+
+  matchId Int?
+  match   Match? @relation(fields: [matchId], references: [id])
+
+  teamId Int?
+  team   Team? @relation(fields: [teamId], references: [id])
+
+  mainPostId Int?  @unique
+  mainPost   Post? @relation("MainPost", fields: [mainPostId], references: [id])
+
+  // Set to true when an admin approves a report against this thread.
+  // Hidden threads are invisible to regular users and locked from new activity.
+  isHidden Boolean @default(false)
+
+  reports Report[]
+}
+
+model Tag {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique // store lowercase only
+  createdAt DateTime @default(now())
+
+  threads Thread[] @relation("ThreadTags")
+}
+
+model Post {
+  id             Int      @id @default(autoincrement())
+  text           String
+  translatedText String?
+  authorId       Int
+  author         User     @relation("AuthorPosts", fields: [authorId], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  isSummary      Boolean?
+
+  threadId   Int?
+  thread     Thread? @relation("ThreadPosts", fields: [threadId], references: [id])
+  mainThread Thread? @relation("MainPost")
+
+  parentId Int?
+  parent   Post?  @relation("PostReplies", fields: [parentId], references: [id])
+  replies  Post[] @relation("PostReplies")
+
+  pollId Int?
+  poll   Poll? @relation(fields: [pollId], references: [id])
+
+  // Set to true when an admin approves a report against this post.
+  // Hidden posts are invisible to regular users and locked from replies/edits.
+  isHidden Boolean @default(false)
+
+  reports  Report[]
+  versions PostVersion[]
+}
+
+model PostVersion {
+  id       Int      @id @default(autoincrement())
+  postId   Int
+  text     String
+  editedAt DateTime @default(now())
+  editorId Int
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model Poll {
+  id        Int       @id @default(autoincrement())
+  question  String
+  authorId  Int
+  author    User      @relation(fields: [authorId], references: [id])
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deadline  DateTime
+
+  threadId Int?
+  thread   Thread? @relation(fields: [threadId], references: [id])
+
+  options PollOption[]
+  replies Post[]
+  votes   PollVote[]
+}
+
+model PollOption {
+  id     Int    @id @default(autoincrement())
+  option String
+  votes  Int    @default(0)
+
+  pollId Int
+  poll   Poll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  pollVotes PollVote[]
+}
+
+model PollVote {
+  id        Int      @id @default(autoincrement())
+  pollId    Int
+  optionId  Int
+  userId    Int
+  createdAt DateTime @default(now())
+
+  poll   Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, userId])
+}
+
+model Report {
+  id             Int          @id @default(autoincrement())
+  name           String?
+  reason         ReportReason
+  explanation    String?
+  reportedById   Int
+  reportedBy     User         @relation("Reporter", fields: [reportedById], references: [id])
+  threadTargetId Int?
+  threadTarget   Thread?      @relation(fields: [threadTargetId], references: [id])
+  postTargetId   Int?
+  postTarget     Post?        @relation(fields: [postTargetId], references: [id])
+  createdAt      DateTime     @default(now())
+  status         ReportStatus @default(PENDING)
+
+  verdict Verdict?
+}
+
+model Verdict {
+  reportId Int    @id
+  report   Report @relation(fields: [reportId], references: [id])
+
+  reason         String?
+  toxicity       ToxicityScore
+  targetedUserId Int?
+  targetedUser   User?         @relation("TargetedUser", fields: [targetedUserId], references: [id])
+}
+
+model UnbanRequest {
+  id        Int                @id @default(autoincrement())
+  userId    Int
+  user      User               @relation(fields: [userId], references: [id])
+  reason    String
+  status    UnbanRequestStatus @default(PENDING)
+  adminNote String?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+}
+
+model Match {
+  id         Int       @id @default(autoincrement())
+  homeTeamId Int
+  awayTeamId Int
+  utcDate    DateTime
+  venue      String?
+  score      String?
+  matchday   Int?
+  stage      StageType
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  homeTeam Team @relation("HomeMatches", fields: [homeTeamId], references: [id])
+  awayTeam Team @relation("AwayMatches", fields: [awayTeamId], references: [id])
+
+  threads Thread[]
+}
+
+model Team {
+  id         Int     @id @default(autoincrement())
+  name       String
+  shortName  String?
+  tla        String? @unique
+  crestUrl   String?
+  leagueRank Int?
+
+  homeMatches Match[]  @relation("HomeMatches")
+  awayMatches Match[]  @relation("AwayMatches")
+  threads     Thread[]
+
+  fans User[] @relation("UserFavoriteTeam")
+}

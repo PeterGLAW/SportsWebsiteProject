@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pp2user
+      POSTGRES_PASSWORD: pp2password
+      POSTGRES_DB: pp2db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pp2user -d pp2db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://pp2user:pp2password@db:5432/pp2db
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      JWT_SECRET: ${JWT_SECRET}
+      SALT_ROUNDS: ${SALT_ROUNDS}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      API_TOKEN: ${API_TOKEN}
+      HUGGING_FACE_TOKEN: ${HUGGING_FACE_TOKEN}
+      COOKIE_SECURE: "false"
+
+  seeder:
+    build:
+      context: .
+      target: seeder
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://pp2user:pp2password@db:5432/pp2db
+      API_TOKEN: ${API_TOKEN}
+      HUGGING_FACE_TOKEN: ${HUGGING_FACE_TOKEN}
+    command: >
+      sh -c "
+        npx tsx scripts/createUsers.ts &&
+        npx tsx scripts/fetchTeams.ts &&
+        npx tsx scripts/fetchMatch.ts &&
+        npx tsx scripts/createPolls.ts &&
+        npx tsx scripts/createReports.ts &&
+        npx tsx scripts/createThreads.ts &&
+        npx tsx scripts/createPosts.ts &&
+        npx tsx scripts/createPollVotes.ts &&
+        npx tsx scripts/seedProfileData.ts &&
+        npx tsx scripts/seedRichData.ts &&
+        npx tsx scripts/seedReportData.ts &&
+        npx tsx scripts/seedModerationQueueData.ts &&
+        npx tsx scripts/seedFeedData.ts &&
+        npx tsx scripts/seedActivityData.ts &&
+        npx tsx scripts/seedUnbanAppealsData.ts
+      "
+    profiles:
+      - seed
+
+volumes:
+  postgres_data:
